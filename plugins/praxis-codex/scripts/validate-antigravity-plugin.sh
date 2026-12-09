@@ -62,7 +62,10 @@ n_agents=$(ls "$PLUGIN"/agents/*.md 2>/dev/null | wc -l | tr -d ' ')
 # build maps capability_tier -> model and translates Claude tool names. Assert it
 # held: a Claude model/effort or a Claude tool name here would be ignored or,
 # for tools, can hang the subagent.
-AGY_TOOLS="view_file write_to_file replace_file_content multi_replace_file_content list_dir find_by_name grep_search search_web read_url_content run_command manage_task schedule list_permissions ask_permission invoke_subagent define_subagent send_message manage_subagents ask_question generate_image"
+# Current documented names only (antigravity.google/docs/hooks, Dec 2026): the
+# retired legacy names (view_file, write_to_file, ...) are rejected so a stale
+# build cannot ship them again.
+AGY_TOOLS="read_file write_file edit_file search_web run_command manage_task schedule call_mcp_tool list_resources read_resource invoke_subagent define_subagent send_message manage_subagents ask_question generate_image"
 for af in "$PLUGIN"/agents/*.md; do
   grep -qE '^capability_tier:' "$af" || fail "agy agent $(basename "$af") missing capability_tier"
   grep -qE '^model: (inherit|flash|flash_lite|pro)$' "$af" \

@@ -109,7 +109,15 @@ rm -rf "$VS"
 after=$(sed 's/status: in_progress/status: done/' "$L")
 ag=$(AFTER="$after" python3 -c "import json,os;print(json.dumps({'workspacePaths':['$P'],'toolCall':{'name':'write_to_file','args':{'TargetFile':'$L','CodeContent':os.environ['AFTER']}}}))")
 expect "agy: done without a run is denied" "$(run 'pretool --harness antigravity' "$ag")" '"decision": "deny"'
-agok=$(j "{'workspacePaths':['$P'],'toolCall':{'name':'view_file','args':{'AbsolutePath':'$L'}}}")
+ag2w=$(AFTER="$after" python3 -c "import json,os;print(json.dumps({'workspacePaths':['$P'],'toolCall':{'name':'write_file','args':{'Path':'$L','Content':os.environ['AFTER']}}}))")
+expect "agy write_file: done without a run is denied" "$(run 'pretool --harness antigravity' "$ag2w")" '"decision": "deny"'
+ag2e=$(j "{'workspacePaths':['$P'],'cwd':'$P','toolCall':{'name':'edit_file','args':{'Path':'$L','Target':'status: in_progress','Replacement':'status: done'}}}")
+expect "agy edit_file: done without a run is denied" "$(run 'pretool --harness antigravity' "$ag2e")" '"decision": "deny"'
+agrv=$(j "{'workspacePaths':['$P'],'agent_type':'code-reviewer','toolCall':{'name':'edit_file','args':{'Path':'$P/src/a.py','Target':'a','Replacement':'b'}}}")
+expect "agy: reviewer edit_file is denied" "$(run 'pretool --harness antigravity' "$agrv")" 'read-only reviewer'
+agst=$(j "{'workspacePaths':['$P'],'toolCall':{'name':'write_file','args':{'Path':'$VS/T1--x.json','Content':'{}'}}}")
+expect "agy: write_file into the evidence store is denied" "$(run 'pretool --harness antigravity' "$agst")" 'EVIDENCE STORE'
+agok=$(j "{'workspacePaths':['$P'],'toolCall':{'name':'read_file','args':{'Path':'$L'}}}")
 expect "agy: other tools are allowed" "$(run 'pretool --harness antigravity' "$agok")" '"decision": "allow"'
 
 # ── repeated task ids across slices: evidence is scoped to the ledger ──

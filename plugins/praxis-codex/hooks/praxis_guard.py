@@ -56,7 +56,10 @@ READONLY_DEFAULT = "code-reviewer,security-reviewer,architecture-challenger"
 EDIT_TOOLS = {
     "claude-code": {"Write", "Edit", "MultiEdit", "NotebookEdit"},
     "codex": {"apply_patch", "Edit", "Write"},
-    "antigravity": {"write_to_file", "replace_file_content", "multi_replace_file_content"},
+    # Current names (antigravity.google/docs/hooks, Dec 2026) plus the retired
+    # legacy names, which older builds may still emit (matchers don't rewrite them).
+    "antigravity": {"write_file", "edit_file",
+                    "write_to_file", "replace_file_content", "multi_replace_file_content"},
 }
 LEDGER_RE = re.compile(r"(^|/)\.project/working/slice-[^/]*-tasks\.ya?ml$")
 
@@ -202,11 +205,24 @@ def proposed_edit(harness, tool, args):
                 current = open(path, errors="replace").read() if os.path.isfile(path) else ""
                 return path, apply_codex_patch(patch, path, current)
         return (targets[0].strip() if targets else ""), None
-    # antigravity: argument names are not documented; try the common spellings.
-    path = next((args[k] for k in ("TargetFile", "AbsolutePath", "file_path", "path")
+    # antigravity: write_file {Path, Content, Overwrite?, Append?} and
+    # edit_file {Path, Target, Replacement} (docs/hooks, Dec 2026); the legacy
+    # tools used TargetFile / CodeContent, kept as a fallback.
+    path = next((args[k] for k in ("Path", "TargetFile", "AbsolutePath", "file_path", "path")
                  if isinstance(args.get(k), str)), "")
-    content = next((args[k] for k in ("CodeContent", "content", "Content")
+    if tool == "edit_file" or ("Target" in args and "Replacement" in args):
+        target, repl = args.get("Target"), args.get("Replacement")
+        full = path if os.path.isabs(path) else os.path.join(os.getcwd(), path)
+        if not isinstance(target, str) or not isinstance(repl, str) or not os.path.isfile(full):
+            return path, None
+        text = open(full, errors="replace").read()
+        return path, (text.replace(target, repl, 1) if target in text else None)
+    content = next((args[k] for k in ("Content", "CodeContent", "content")
                     if isinstance(args.get(k), str)), None)
+    if content is not None and args.get("Append") is True and path:
+        full = path if os.path.isabs(path) else os.path.join(os.getcwd(), path)
+        if os.path.isfile(full):
+            content = open(full, errors="replace").read() + content
     return path, content
 
 
@@ -328,7 +344,7 @@ def cmd_stop(harness, payload):
     mode = os.environ.get("PRAXIS_EVIDENCE_GATE", "enforce")
     if not root or os.path.exists(os.path.join(root, ".project", "STOP")):
         return finish_stop(harness, None)  # no project, or the operator wants it stopped
-    if mode == "off" or payload.get("stop_hook_active"):
+    if mode == "off" or payload.get("stop_hook_active") or payload.get("continuationActive"):
         # No evidence audit on a continuation turn (avoids audit loops); an
         # armed drive may still continue, bounded by its own counter.
         return finish_stop(harness, goal_continuation(harness, root, payload))
@@ -415,14 +431,22 @@ def goal_continuation(harness, root, payload):
     budget = pp.context_budget(root)
     handoff = None
     if budget["on_session_budget"] == "ask":
-        handoff = pp.session_handoff(root, since, payload.get("transcript_path"), want)
+        handoff = pp.session_handoff(root, since, (payload.get("transcript_path") or payload.get("transcriptPath")), want)
     else:
         # Default: never stop for the budget. Tell the person once per budget step
         # that this is a good moment to clear; the drive (and auto-compaction) go on.
         global HINT
-        HINT = pp.budget_hint(root, sid, since, payload.get("transcript_path"), want)
+        HINT = pp.budget_hint(root, sid, since, (payload.get("transcript_path") or payload.get("transcriptPath")), want)
         if HINT:
             log(root, {"harness": harness, "control": "context_hint"})
+            if harness == "antigravity":
+                # agy's Stop output can't reach the person; queue the hint for the
+                # next PreInvocation, which shows it with an errorMessage step.
+                try:
+                    os.makedirs(os.path.join(root, ".project", "telemetry"), exist_ok=True)
+                    open(os.path.join(root, ".project", "telemetry", f".agy-hint-{sid}"), "w").write(HINT)
+                except Exception:
+                    pass
     if handoff:
         try:
             os.makedirs(os.path.dirname(flag), exist_ok=True)
@@ -484,9 +508,29 @@ def finish_stop(harness, reason):
     sys.exit(0)
 
 
+def agy_pending_hint(root, payload):
+    """A queued context-budget hint for this agy conversation, consumed once."""
+    sid = re.sub(r"[^A-Za-z0-9_-]", "", str(payload.get("conversationId") or "s"))[:64]
+    path = os.path.join(root, ".project", "telemetry", f".agy-hint-{sid}") if root else ""
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        text = open(path).read().strip()
+        os.remove(path)
+        return text or None
+    except Exception:
+        return None
+
+
 def cmd_steer(harness, payload):
     root = project_root(payload)
     path = os.path.join(root, ".project", "STEER.md") if root else ""
+    hint = agy_pending_hint(root, payload) if harness == "antigravity" and root else None
+    if hint and not (path and os.path.isfile(path)):
+        # errorMessage is shown to the person and never sent to the model
+        # (docs/hooks). Only queued by an interactive drive, never in -p runs.
+        print(json.dumps({"injectSteps": [{"errorMessage": {"userMessage": hint}}]}))
+        sys.exit(0)
     if not path or not os.path.isfile(path):
         if harness == "antigravity":
             print("{}")
@@ -501,7 +545,10 @@ def cmd_steer(harness, payload):
     msg = ("OPERATOR STEERING NOTE (from .project/STEER.md; follow it, it overrides the "
            "current plan where they conflict):\n" + text)
     if harness == "antigravity":
-        print(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": msg}}]}))
+        steps = [{"systemMessage": {"systemMessage": msg}}]
+        if hint:
+            steps.append({"errorMessage": {"userMessage": hint}})
+        print(json.dumps({"injectSteps": steps}))
     else:
         event = payload.get("hook_event_name") or "UserPromptSubmit"
         print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": msg}}))

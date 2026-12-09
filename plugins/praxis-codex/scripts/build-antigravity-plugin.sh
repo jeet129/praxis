@@ -91,18 +91,24 @@ for name in ("skills", "agents", "workflows", "governance", "references", "patte
 # Canonical agents/ are untouched (Claude Code needs them).
 import re as _re
 
+# Current agy tool names (antigravity.google/docs/hooks, Dec 2026). agy has no
+# separate glob/grep/list tools: searching goes through run_command. An unknown
+# name in `tools:` can hang a subagent, so only documented names appear here.
 AGY_TOOL_MAP = {
-    "Read": ["view_file"],
-    "Glob": ["find_by_name", "list_dir"],
-    "Grep": ["grep_search"],
+    "Read": ["read_file"],
+    "Glob": ["run_command"],
+    "Grep": ["run_command"],
     "Bash": ["run_command"],
-    "Write": ["write_to_file"],
-    "Edit": ["replace_file_content", "multi_replace_file_content"],
+    "Write": ["write_file"],
+    "Edit": ["edit_file"],
     "Task": ["invoke_subagent"],
     "Agent": ["invoke_subagent"],
     "WebSearch": ["search_web"],
-    "WebFetch": ["read_url_content"],
+    "WebFetch": ["search_web"],
 }
+# Agents a person may pick as the main agent; the rest are subagents only
+# (`mainAgent: false`), which keeps the agent picker short.
+AGY_MAIN_AGENT_CAPABILITIES = {"orchestrator", "phase-lead"}
 
 
 def _agy_tier_models():
@@ -123,8 +129,11 @@ for _ap in sorted((out / "agents").glob("*.md")):
     _m = _re.match(r"^(---\n)(.*?)(\n---\n)(.*)$", _txt, _re.S)
     if not _m:
         continue
-    _lines, _tier = [], None
+    _lines, _tier, _cap = [], None, None
     for l in _m.group(2).split("\n"):
+        _cm = _re.match(r"capability:\s*(\S+)", l)
+        if _cm:
+            _cap = _cm.group(1)
         if _re.match(r"\s*(model|effort|maxTurns)\s*:", l):  # Claude Code-only fields
             continue
         _tm = _re.match(r"capability_tier:\s*(\S+)", l)
@@ -149,6 +158,8 @@ for _ap in sorted((out / "agents").glob("*.md")):
         _out.append(l)
         if l.startswith("capability_tier:"):
             _out.append(f"model: {_tier_models[_tier]}")
+            if _cap not in AGY_MAIN_AGENT_CAPABILITIES:
+                _out.append("mainAgent: false")
     _ap.write_text(_m.group(1) + "\n".join(_out) + _m.group(3) + _m.group(4))
 
 # Antigravity command-skills come from the hand-authored overlay
@@ -196,11 +207,10 @@ manifest = out / "plugin.json"
 manifest.write_text(json.dumps({
     "$schema": "https://antigravity.google/schemas/v1/plugin.json",
     "name": "praxis",
-    "version": "0.2.0",
+    "version": json.loads((root / "plugin.json").read_text()).get("version", "0.0.0"),
     "description": (
-        "Praxis — production-grade skill library + agents + workflows + "
-        "governance for AI-augmented software delivery. 92 skills, 18 agents, "
-        "9 workflows, 19 governance gates."
+        "Praxis — skills, agents, workflows and governance for AI-assisted "
+        "software delivery: verified task loops, project memory and review gates."
     ),
 }, indent=2) + "\n")
 record(manifest)

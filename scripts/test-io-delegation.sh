@@ -52,6 +52,8 @@ dec() { python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("decision
 out=$(agy_hook "$(a view_file "{\"AbsolutePath\":\"$T/src/big.ts\"}")");   [[ "$(dec "$out")" == deny ]] && [[ "$out" == *bulk-read.sh* ]] && ok || bad "agy view_file big should deny: $out"
 out=$(agy_hook "$(a view_file "{\"AbsolutePath\":\"$T/src/big.ts\",\"StartLine\":1,\"EndLine\":80}")"); [[ "$(dec "$out")" == allow ]] && ok || bad "agy ranged view should allow"
 out=$(agy_hook "$(a view_file "{\"AbsolutePath\":\"$T/src/small.ts\"}")"); [[ "$(dec "$out")" == allow ]] && ok || bad "agy small should allow"
+out=$(agy_hook "$(a read_file "{\"Path\":\"$T/src/big.ts\"}")");   [[ "$(dec "$out")" == deny ]] && ok || bad "agy read_file of a big file should be delegated" "$out"
+out=$(agy_hook "$(a read_file "{\"Path\":\"$T/src/big.ts\",\"StartLine\":1,\"EndLine\":80}")"); [[ "$(dec "$out")" == allow ]] && ok || bad "agy ranged read_file should be allowed" "$out"
 out=$(agy_hook "$(a run_command "{\"CommandLine\":\"ls\"}")");            [[ "$(dec "$out")" == allow ]] && ok || bad "agy other tool should allow"
 out=$(agy_hook 'garbage');                                                 [[ "$(dec "$out")" == allow ]] && ok || bad "agy garbage should allow"
 
