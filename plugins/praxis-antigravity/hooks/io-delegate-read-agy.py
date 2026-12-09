@@ -9,20 +9,18 @@ Apache-2.0).
 
 agy contract (antigravity.google/docs/hooks): the payload carries
 `toolCall.name` / `toolCall.args`; PreToolUse must print
-{"decision": "allow"|"deny", "reason": ...}. agy's documented read tool is
-`view_file`. This script ALWAYS prints a decision and allows on any error.
-
-The exact argument names of `view_file` are not documented, so several
-spellings are accepted; check antigravity-activity.jsonl if reads are not being
-intercepted.
+{"decision": "allow"|"deny", "reason": ...}. agy's read tool is `read_file`
+{Path, StartLine?, EndLine?, ByteOffset?} (docs/hooks, Dec 2026); the retired
+`view_file` (AbsolutePath) is still accepted for older builds. This script
+ALWAYS prints a decision and allows on any error.
 """
 import datetime
 import json
 import os
 import sys
 
-READ_TOOLS = {"view_file", "read_file", "read"}
-PATH_KEYS = ("AbsolutePath", "absolutePath", "absolute_path", "file_path",
+READ_TOOLS = {"read_file", "view_file", "read"}  # read_file is current; view_file is legacy
+PATH_KEYS = ("Path", "AbsolutePath", "absolutePath", "absolute_path", "file_path",
              "filePath", "path", "Path", "TargetFile", "target_file")
 RANGE_KEYS = ("StartLine", "EndLine", "startLine", "endLine", "start_line",
               "end_line", "offset", "limit", "Offset", "Limit")
@@ -59,7 +57,7 @@ def log(workspace, decision, reason, path, lines):
             fh.write(json.dumps({
                 "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 "event": "io_delegation", "harness": "antigravity",
-                "decision": decision, "reason": reason, "via": "view_file",
+                "decision": decision, "reason": reason, "via": "read_file",
                 "file": path, "file_lines": lines, "threshold": min_lines(),
             }) + "\n")
     except Exception:

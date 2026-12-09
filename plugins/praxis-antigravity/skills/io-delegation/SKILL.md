@@ -69,7 +69,7 @@ Use delegation for orientation and lookup. Do the reasoning yourself.
 |---|---|---|
 | Claude Code | `hooks/io-delegate-read.sh` (PreToolUse `Read`) | whole-file Read of a source file over the threshold |
 | Claude Code | `hooks/io-delegate-bash.sh` (PreToolUse `Bash`) | `cat`/`less`/`more`, and `head`/`tail` beyond the threshold, on such a file; pipes and redirects pass |
-| Antigravity | `hooks/io-delegate-read-agy.py` (PreToolUse `view_file`) | whole-file `view_file` over the threshold |
+| Antigravity | `hooks/io-delegate-read-agy.py` (PreToolUse `read_file`, legacy `view_file`) | whole-file `read_file` over the threshold |
 | Codex | none | Codex reads through shell commands; call `bulk-read.sh` by choice |
 
 The hooks never call a model. They fail open: on any error the read proceeds.

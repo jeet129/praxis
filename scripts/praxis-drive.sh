@@ -7,7 +7,7 @@
 # defined in governance/autonomy.yaml + references/loop-contracts.md.
 #
 # Usage:
-#   scripts/praxis-drive.sh [--project-dir DIR] [--harness claude-code|codex]
+#   scripts/praxis-drive.sh [--project-dir DIR] [--harness claude-code|codex|antigravity]
 #                            [--slice ID] [--dry-run] [--max-iterations N] [--workflow]
 #
 # Defaults: --project-dir = cwd, --harness = claude-code.
@@ -55,7 +55,7 @@ WORKFLOW_MODE=0
 
 usage() {
   cat <<'EOF'
-Usage: praxis-drive.sh [--project-dir DIR] [--harness claude-code|codex]
+Usage: praxis-drive.sh [--project-dir DIR] [--harness claude-code|codex|antigravity]
                         [--slice ID] [--dry-run] [--max-iterations N] [--workflow]
 EOF
 }
@@ -75,7 +75,17 @@ done
 
 case "$HARNESS" in
   claude-code|codex) ;;
-  *) echo "praxis-drive.sh: unsupported --harness '$HARNESS' (want claude-code|codex)" >&2; exit 1 ;;
+  antigravity)
+    # Experimental: agy headless print mode (agy -p --output-format stream-json).
+    # Earlier agy builds hung or dropped stdout without a TTY; opt in after a
+    # live check on your machine (docs/antigravity-setup.md, "Unattended drive").
+    if [[ "${PRAXIS_EXPERIMENTAL_AGY_DRIVE:-0}" != "1" ]]; then
+      echo "praxis-drive.sh: --harness antigravity is experimental; set PRAXIS_EXPERIMENTAL_AGY_DRIVE=1 to use it (see docs/antigravity-setup.md)" >&2
+      exit 1
+    fi
+    command -v agy >/dev/null 2>&1 || [[ "${DRY_RUN:-0}" -eq 1 ]] || { echo "praxis-drive.sh: agy not found on PATH" >&2; exit 1; }
+    ;;
+  *) echo "praxis-drive.sh: unsupported --harness '$HARNESS' (want claude-code|codex|antigravity)" >&2; exit 1 ;;
 esac
 export PRAXIS_HARNESS="$HARNESS"
 # Tells hooks this session belongs to the unattended runner, which owns the
@@ -177,6 +187,15 @@ def cmd_autonomy(autonomy_path, model_routing_path, harness):
     summaries = tree.get("summaries", {}) or {}
 
     h = harnesses.get(harness, {}) or {}
+    if not isinstance(h, dict) or not h.get("command"):
+        # A project copy seeded before this harness existed lacks its block:
+        # fall back to the plugin default for the harness settings only.
+        try:
+            _default = Path(os.environ.get("PRAXIS_DEFAULT_AUTONOMY", "/nonexistent"))
+            if _default.exists() and str(_default) != str(Path(autonomy_path).resolve()):
+                h = ((parse_scalar_block(_default).get("harnesses", {}) or {}).get(harness, {}) or {})
+        except Exception:
+            pass
     harness_command = h.get("command", "")
     harness_budget_flag = h.get("budget_flag", "null") or "null"
     if isinstance(harness_command, dict):
@@ -1103,6 +1122,64 @@ def _extract_codex_json_usage(text):
     }
 
 
+def _extract_agy_stream_usage(text):
+    """Token usage from `agy -p --output-format stream-json` (NDJSON).
+
+    Events are init, step_update and result; usage fields input_tokens,
+    output_tokens, thinking_tokens, cache_read_tokens and total_tokens appear
+    per step and in the result (antigravity.google/docs/cli/headless). Use the
+    result's usage when present, otherwise sum the per-step usage. Tolerant of
+    where the usage object sits inside an event."""
+    def find_usage(node, depth=0):
+        if depth > 4:
+            return None
+        if isinstance(node, dict):
+            if "input_tokens" in node or "output_tokens" in node:
+                return node
+            for v in node.values():
+                u = find_usage(v, depth + 1)
+                if u:
+                    return u
+        elif isinstance(node, list):
+            for v in node:
+                u = find_usage(v, depth + 1)
+                if u:
+                    return u
+        return None
+
+    result_usage, step_usages = None, []
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        kind = ev.get("type") or ev.get("event")
+        u = find_usage(ev)
+        if not u:
+            continue
+        if kind == "result":
+            result_usage = u
+        else:
+            step_usages.append(u)
+    if result_usage is None and not step_usages:
+        return None
+
+    def num(u, k):
+        v = u.get(k)
+        return v if isinstance(v, (int, float)) else 0
+
+    src = [result_usage] if result_usage else step_usages
+    return {
+        "input_tokens": sum(num(u, "input_tokens") for u in src),
+        "output_tokens": sum(num(u, "output_tokens") for u in src),
+        "cache_read_input_tokens": sum(num(u, "cache_read_tokens") for u in src),
+        "reasoning_output_tokens": sum(num(u, "thinking_tokens") for u in src),
+    }
+
+
 def cmd_parse_usage(stdout_path, usage_parse):
     """Fail-soft usage extraction: emits USAGE_* shell vars, always — 'null'
     on any parse problem, missing file, empty output, or unsupported
@@ -1119,6 +1196,11 @@ def cmd_parse_usage(stdout_path, usage_parse):
         elif usage_parse == "codex-json":
             text = Path(stdout_path).read_text(encoding="utf-8", errors="replace")
             parsed = _extract_codex_json_usage(text)
+            if parsed:
+                values.update(parsed)
+        elif usage_parse == "agy-stream-json":
+            text = Path(stdout_path).read_text(encoding="utf-8", errors="replace")
+            parsed = _extract_agy_stream_usage(text)
             if parsed:
                 values.update(parsed)
         # Unknown/other usage_parse strategies: leave everything null — this
@@ -1163,7 +1245,7 @@ PYEOF
 # Load autonomy config (fail-safe: bad/missing config is a hard stop, not a
 # silent default-everything).
 # --------------------------------------------------------------------------
-if ! AUTONOMY_ENV="$(python3 "$PY_HELPER" autonomy "$AUTONOMY_YAML" "$MODEL_ROUTING_YAML" "$HARNESS")"; then
+if ! AUTONOMY_ENV="$(PRAXIS_DEFAULT_AUTONOMY="$PRAXIS_ROOT/governance/autonomy.yaml" python3 "$PY_HELPER" autonomy "$AUTONOMY_YAML" "$MODEL_ROUTING_YAML" "$HARNESS")"; then
   echo "praxis-drive.sh: failed to parse $AUTONOMY_YAML" >&2
   exit 1
 fi
@@ -1211,6 +1293,13 @@ elif [[ "$HARNESS" == "codex" ]]; then
   fi
   if [[ "$USAGE_PARSE" == "null" ]]; then
     USAGE_PARSE="codex-json"
+  fi
+elif [[ "$HARNESS" == "antigravity" ]]; then
+  if [[ "$JSON_OUTPUT_FLAG" == "null" && "$HARNESS_COMMAND" != *"--output-format"* ]]; then
+    JSON_OUTPUT_FLAG="--output-format stream-json"
+  fi
+  if [[ "$USAGE_PARSE" == "null" ]]; then
+    USAGE_PARSE="agy-stream-json"
   fi
 fi
 
@@ -1878,6 +1967,12 @@ while true; do
   done
   # Codex reports cached tokens as a subset of input tokens: count input only.
   [[ "$HARNESS" == "codex" && "$USAGE_INPUT_TOKENS" =~ ^[0-9]+$ ]] && ITER_CTX_TOKENS="$USAGE_INPUT_TOKENS"
+  # agy does not document whether input_tokens includes cached reads: if the
+  # cached count fits inside input, treat it as a subset (like Codex).
+  if [[ "$HARNESS" == "antigravity" && "$USAGE_INPUT_TOKENS" =~ ^[0-9]+$ && "$USAGE_CACHE_READ_INPUT_TOKENS" =~ ^[0-9]+$ ]] \
+     && (( USAGE_CACHE_READ_INPUT_TOKENS <= USAGE_INPUT_TOKENS )); then
+    ITER_CTX_TOKENS="$USAGE_INPUT_TOKENS"
+  fi
   if [[ "${ITERATION_ALERT_TOKENS:-0}" =~ ^[0-9]+$ ]] && (( ITERATION_ALERT_TOKENS > 0 && ITER_CTX_TOKENS > ITERATION_ALERT_TOKENS )); then
     echo "praxis-drive.sh: context budget: task ${PROCESSED_TASK_ID:-?} read $(( ITER_CTX_TOKENS / 1000 ))k tokens of context (alert at $(( ITERATION_ALERT_TOKENS / 1000 ))k; outcome $OUTCOME). See docs/long-running.md \"Context budget\"." >&2
     printf '{"ts":"%s","event":"context_budget_alert","run_id":"%s","slice":"%s","task":"%s","tier":"%s","outcome":"%s","context_tokens":%s,"alert_tokens":%s}\n' \

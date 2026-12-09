@@ -44,7 +44,7 @@
   "praxis-io-delegation": {
     "PreToolUse": [
       {
-        "matcher": "view_file",
+        "matcher": "read_file|view_file",
         "hooks": [
           {
             "type": "command",

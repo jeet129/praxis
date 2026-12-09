@@ -12,9 +12,12 @@
 > front-door path is reliable**
 > regardless of the plugin subsystem.
 >
-> **Not yet supported:** unattended *drive mode* on Antigravity — its headless /
-> non-TTY execution still has open upstream issues (prompt hangs, dropped
-> stdout). Use Claude Code or Codex for drive mode today.
+> **Unattended drive mode is experimental:** `praxis-drive.sh --harness antigravity`
+> runs each task through `agy -p --output-format stream-json` and records token
+> usage from the stream. Opt in with `PRAXIS_EXPERIMENTAL_AGY_DRIVE=1` after the
+> live check below; earlier agy builds hung or dropped stdout without a TTY, and
+> users have reported the hang on 1.2.x. Claude Code and Codex remain the
+> supported unattended paths.
 
 Antigravity is Google's agentic CLI (`agy`), successor to Gemini CLI (sunset
 June 18 2026). It runs Gemini 3.x plus Claude Sonnet/Opus and GPT-OSS behind one
@@ -301,10 +304,51 @@ measured (`hooks/tap.sh`); routing itself is correctness-first on every harness,
 
 **Session context (v0.3.0).** A `SessionStart` hook (`hooks/session-start-agy.py`, its own `praxis-session-context` group) injects a short project summary — charter, active workflow, recent ADRs, front-door reminder — through `injectSteps`. `SessionStart` needs a recent `agy`; if `/hooks` shows no Praxis handlers after install, your `agy` predates it: remove the `praxis-session-context` group from `hooks.json` and reinstall.
 
-**IO delegation (v0.3.0).** The `praxis-io-delegation` group matches `view_file` only and blocks a whole-file view of a source file over 350 lines, pointing the agent at `skills/io-delegation/scripts/bulk-read.sh`. See `skills/io-delegation/SKILL.md`.
+**IO delegation (v0.3.0).** The `praxis-io-delegation` group matches `read_file` (and the retired `view_file`) and blocks a whole-file view of a source file over 350 lines, pointing the agent at `skills/io-delegation/scripts/bulk-read.sh`. See `skills/io-delegation/SKILL.md`.
 
 ## Long-running controls (v0.3.0)
 
 Kill switch (`.project/STOP`), steering (`.project/STEER.md`), the evidence gate, read-only reviewers, goals and the status view work the same on every tool. See [long-running.md](long-running.md).
 
 Antigravity specifics: hooks fail open (a hook error allows the action), so treat the guards as strong defaults, not a security boundary. Argument names for `write_to_file` are not documented; if the evidence gate never fires on your version, check `.project/telemetry/antigravity-activity.jsonl` for the real names and report them. To keep a drive going, arm it with `python3 scripts/praxis-goal.py --slice <id> --arm`.
+
+## Changes for Antigravity in Praxis 0.3.0
+
+- **Tool names.** Antigravity's file tools are now `read_file`, `write_file`
+  and `edit_file` (searching goes through `run_command`). Hook matchers do not
+  rewrite the retired names (`view_file`, `write_to_file`,
+  `replace_file_content`), so the package uses the current names everywhere: the
+  guard (evidence gate, read-only reviewers, evidence store), IO delegation,
+  and every agent's `tools:` list. The guard still recognises the legacy names
+  for older builds. The validator rejects legacy names in agent tool lists.
+- **Agent picker.** Specialists and reviewers carry `mainAgent: false`, so only
+  the orchestrator and phase leads appear as main agents. Reviewers have no
+  `write_file` or `edit_file` tools.
+- **Context budget.** The guard reads Antigravity's `transcriptPath` and honours
+  `continuationActive`. The budget hint reaches you as an `errorMessage` step on
+  the next model call (shown to you, never sent to the model; interactive drive
+  only, because in `-p` mode an errorMessage marks the run as failed).
+- **Compaction.** CLI: `AGY_CLI_AUTO_COMPACT_OVERRIDE` (token count, K/M or a
+  percentage) sets when automatic compaction runs; app: `/compact`.
+- **Token usage.** Headless runs report token usage in stream-json; Antigravity
+  2.39 also exports token usage through OpenTelemetry.
+
+### Live check before enabling unattended drive
+
+```bash
+cd your-project
+agy -p "Reply with OK." --output-format stream-json | tail -1      # result event with usage
+PRAXIS_EXPERIMENTAL_AGY_DRIVE=1 bash <praxis>/scripts/praxis-drive.sh \
+  --harness antigravity --project-dir . --dry-run                    # plan only
+PRAXIS_EXPERIMENTAL_AGY_DRIVE=1 bash <praxis>/scripts/praxis-drive.sh \
+  --harness antigravity --project-dir . --max-iterations 1           # one real task
+```
+
+The run should finish (not hang), the ledger should move, and
+`.project/telemetry/drive.jsonl` should show non-null token counts. In the
+desktop app, a scheduled automation that starts a new conversation each run
+gives the same fresh-session-per-task loop without the CLI.
+
+Also run `/hooks` in the CLI once and check that the Praxis guard matches
+`write_file` and `edit_file` on your build.
+

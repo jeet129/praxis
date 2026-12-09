@@ -113,6 +113,29 @@ rm -f "$P/.project/telemetry/.handoff-s2"; touch "$W/.drive-active"
 s3=$(j "{'cwd':'$P','session_id':'s3','transcript_path':'$T/compacted.jsonl'}")
 expect "compacted transcript does not" "$(run 'stop --harness claude-code' "$s3")" 'OPEN1'
 
+# ── Antigravity: hint queued for the next model call, shown via errorMessage ──
+cat > "$P/.project/governance/autonomy.yaml" <<'Y'
+context_budget:
+  session_max_tasks: 1
+  session_max_context_tokens: 0
+Y
+touch "$W/.drive-active"; sleep 1; NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; ledger 1
+agh=$(j "{'workspacePaths':['$P'],'conversationId':'aghint'}")
+expect "agy continue mode keeps going at the step" "$(run 'stop --harness antigravity' "$agh")" '"decision": "continue"'
+pre=$(run 'steer --harness antigravity' "$agh")
+expect "agy: hint delivered on the next model call" "$pre" '"errorMessage"'
+expect "agy: hint text" "$pre" 'good moment to start a fresh session'
+expect_no "agy: hint delivered once" "$(run 'steer --harness antigravity' "$agh")" 'errorMessage'
+expect_no "agy: no hint in unattended runs" "$(printf '%s' "$agh" | PRAXIS_DRIVE_RUNNER=1 env -u PRAXIS_NESTED python3 "$G" stop --harness antigravity)" 'continue'
+agt=$(j "{'workspacePaths':['$P'],'conversationId':'agt','transcriptPath':'$T/big.jsonl'}")
+cat > "$P/.project/governance/autonomy.yaml" <<'Y'
+context_budget:
+  session_max_tasks: 0
+  session_max_context_tokens: 300000
+Y
+run 'stop --harness antigravity' "$agt" >/dev/null
+expect "agy: transcriptPath feeds the size estimate" "$(run 'steer --harness antigravity' "$agt")" 'tokens of context'
+
 # ── Antigravity ──
 cat > "$P/.project/governance/autonomy.yaml" <<'Y'
 context_budget:
@@ -176,6 +199,27 @@ STUB_ARGS="$T/args" PATH="$T/bin:$PATH" bash "$ROOT/scripts/praxis-drive.sh" --p
 expect "deep task runs with the deep turn cap" "$(cat "$T/args" 2>/dev/null)" '--max-turns 40'
 expect "an over-budget task is flagged" "$(cat "$T/drive.out")" 'context budget: task T1-1'
 expect "and logged" "$(cat "$D/.project/telemetry/budget-alerts.jsonl" 2>/dev/null)" '"context_tokens":2500010'
+
+# ── praxis-drive.sh: experimental Antigravity harness ──
+A="$T/agydrive"; mkdir -p "$A/.project/working"
+sed 's/tier: deep/tier: standard/' "$D/.project/working/slice-T1-tasks.yaml" > "$A/.project/working/slice-T1-tasks.yaml"
+cat > "$T/bin/agy" <<'SH'
+#!/bin/sh
+echo "$@" >> "$STUB_ARGS_AGY"
+echo '{"type":"init"}'
+echo '{"type":"step_update","step":{"type":"tool","usage":{"input_tokens":100,"output_tokens":5}}}'
+echo '{"type":"result","status":"SUCCESS","usage":{"input_tokens":3000000,"output_tokens":900,"thinking_tokens":400,"cache_read_tokens":2500000,"total_tokens":3001300}}'
+SH
+chmod +x "$T/bin/agy"
+expect "agy harness needs the opt-in flag" "$(PATH="$T/bin:$PATH" bash "$ROOT/scripts/praxis-drive.sh" --harness antigravity --project-dir "$A" --max-iterations 1 2>&1)" 'PRAXIS_EXPERIMENTAL_AGY_DRIVE=1'
+STUB_ARGS_AGY="$T/agyargs" PRAXIS_EXPERIMENTAL_AGY_DRIVE=1 PATH="$T/bin:$PATH" bash "$ROOT/scripts/praxis-drive.sh" --harness antigravity --project-dir "$A" --max-iterations 1 >"$T/agy.out" 2>&1
+expect "agy runs headless with stream-json" "$(cat "$T/agyargs" 2>/dev/null)" '--output-format stream-json'
+expect "agy gets the tier effort" "$(cat "$T/agyargs" 2>/dev/null)" '--effort medium'
+expect_no "agy gets no tier name as a model id" "$(cat "$T/agyargs" 2>/dev/null)" '--model'
+row=$(tail -1 "$A/.project/telemetry/drive.jsonl" 2>/dev/null)
+expect "agy token usage recorded from the result event" "$row" '"input_tokens": 3000000'
+expect "agy cache reads recorded" "$row" '"cache_read_input_tokens": 2500000'
+expect "agy over-budget task flagged (cache counted as part of input)" "$(cat "$A/.project/telemetry/budget-alerts.jsonl" 2>/dev/null)" '"context_tokens":3000000'
 
 # ── maxTurns written from the routing table ──
 expect "deep agent has maxTurns 80" "$(sed -n '1,12p' "$ROOT/agents/architecture-challenger.md")" 'maxTurns: 80'

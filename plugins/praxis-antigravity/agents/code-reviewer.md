@@ -1,9 +1,10 @@
 ---
 name: code-reviewer
 description: The pre-merge quality gate. Runs the seven-dimension review against engineering-standards + active stack pack + security + NFR impact + test sufficiency + API/data contracts + documentation. Produces a severity-tagged report (blocker/major/minor/nit) with diff-anchored locations and concrete fix suggestions. Distinct from Security Reviewer (different remit, deeper security focus). Use on every PR; ALWAYS engage before merge. The gate doesn't clear without this agent's verdict.
-tools: [view_file, find_by_name, list_dir, grep_search, run_command]
+tools: [read_file, run_command]
 capability_tier: deep
 model: pro
+mainAgent: false
 capability: gate-reviewer
 tier: cross-cutting
 ---

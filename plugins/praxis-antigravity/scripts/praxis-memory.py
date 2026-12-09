@@ -833,7 +833,8 @@ def cmd_context_setup(root, args):
         print(f"  {'write' if new is not None else 'skip '}  {path}: {what}")
     if not changes:
         print("  nothing to do: both files are current")
-    print("  Antigravity: no documented compaction setting; it relies on its own context handling.")
+    print("  Antigravity: no file setting. CLI: export AGY_CLI_AUTO_COMPACT_OVERRIDE=60% (a token count,\n"
+          "  K/M shorthand or percentage) in your shell profile to compact earlier; app: /compact by hand.")
     if args.apply:
         for path, new, _ in changes:
             if new is None:

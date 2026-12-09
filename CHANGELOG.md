@@ -37,6 +37,9 @@ minor versions until it stabilizes.
 - **`praxis-memory context-setup`:** managed `# Compact instructions` block in CLAUDE.md and `compact_prompt` in `.codex/config.toml`, so automatic compaction keeps task id, verify command, failing tests, decisions and next step.
 
 ### Changed
+- **Antigravity package:** specialists and reviewers carry `mainAgent: false` (only the orchestrator and phase leads appear as main agents); the guard reads `transcriptPath` and honours `continuationActive`; the context-budget hint reaches the person as an `errorMessage` step on the next model call (interactive drive only); the manifest takes its version from the root `plugin.json`.
+- **Experimental unattended drive on Antigravity:** `praxis-drive.sh --harness antigravity` (opt in with `PRAXIS_EXPERIMENTAL_AGY_DRIVE=1`) runs `agy -p --output-format stream-json` with the tier's effort and records token usage from the stream. A project autonomy.yaml seeded before a harness existed falls back to the plugin's settings for it.
+- Version 0.3.0 in the Claude, Codex and Antigravity manifests.
 - **Evidence gate now trusts only runner-recorded results.** A task moves to `done` only with a passing `praxis-verify` run of its *current* verify command against the *current* code; hand-written `verify-<id>.log/.exit` files are no longer evidence (`PRAXIS_ALLOW_LEGACY_EVIDENCE=1` during migration). The guard refuses edits to the evidence store by file tool or shell, and freezes a started task's `verify` unless the edit adds `verify_changed_reason:`.
 - **Review severity `pre-existing`** in `/praxis:pre-merge-review`, `code-review` and the Codex reviewer: reported, never blocks the author.
 - **Memory writing rules relaxed** (`project-memory`): three required frontmatter fields (`type`, `date`, `source`) instead of seven; write when a future session would act differently, not at every Document step; raw output is evidence, not memory; parallel lanes write per-lane files.
@@ -50,6 +53,7 @@ minor versions until it stabilizes.
 - Model names removed from `llm-cost-optimization` and the promptfoo reference (they were retired models); `io-delegation` added to the Claude plugin manifest (it was missing); skill count 91 to 92.
 
 ### Fixed
+- **Antigravity: controls never fired on current builds.** Antigravity renamed its file tools to `read_file`, `write_file` and `edit_file` (arguments `Path`, `Content`, `Target`, `Replacement`), and hook matchers do not rewrite the retired names. The guard (evidence gate, read-only reviewers, evidence store), IO delegation and every packaged agent's `tools:` list now use the current names; the guard still accepts the legacy ones, and the validator rejects legacy names in agent tool lists (an unknown tool name can hang an agy subagent).
 - **SessionStart banner never reached the model** (it was written to stderr; Claude Code only passes stdout). Now stdout, capped at 6,000 chars.
 - **The previous IO-delegation Read hook was a no-op:** its heredoc took over stdin, so it never received the hook payload and always allowed the read.
 - Codex spawn tracking now reads `tool_input.agent_type` and matches `spawn_agent`; Codex hook commands also resolve `PLUGIN_ROOT`.

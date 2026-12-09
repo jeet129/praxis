@@ -102,6 +102,13 @@ harnesses:
     effort_arg_prefix: "model_reasoning_effort="   # rendered as: -c model_reasoning_effort=high  (level from model-routing.yaml codex.map)
     json_output_flag: --json
     usage_parse: codex-json
+  antigravity:                     # EXPERIMENTAL: needs PRAXIS_EXPERIMENTAL_AGY_DRIVE=1
+    command: agy -p "{prompt}" --print-timeout 0s
+    budget_flag: null
+    model_flag: null               # agy --model takes model ids, not the pro/flash agent tiers; set one here to pin it
+    effort_flag: --effort          # per-iteration reasoning depth from model-routing.yaml antigravity.effort_map
+    json_output_flag: --output-format stream-json
+    usage_parse: agy-stream-json
 
 # Operator controls and guards — enforced by hooks/praxis_guard.py on every
 # harness, and by praxis-drive.sh between iterations. Nothing to configure here;

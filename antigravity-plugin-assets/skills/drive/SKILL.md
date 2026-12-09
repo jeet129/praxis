@@ -55,3 +55,16 @@ When the slice closes or you stop for a gate or decision, run it with `--disarm`
 - Do NOT invent a task ledger to make a slice appear drive-eligible — route through `/slice` first.
 - Do NOT loop past a decision point, governance gate, or budget/stall condition because "it's close to done."
 - Do NOT skip explaining the stops because the user seems eager to proceed — say it once, then go.
+
+## Antigravity specifics
+
+- **Parallel slices.** For slices whose ledgers declare `depends_on_slices` and
+  are independent, start one subagent per slice with `invoke_subagent` and
+  `Workspace: branch`, which gives each its own Git worktree. Merge them back
+  one at a time; on a conflict stop and report.
+- **Context budget.** Each task runs in a fresh subagent. At a budget step you
+  see a one-line note that it is a good moment to start a new conversation; the
+  drive does not stop for it.
+- **Unattended runs.** `praxis-drive.sh --harness antigravity` is experimental
+  (`PRAXIS_EXPERIMENTAL_AGY_DRIVE=1`); see `docs/antigravity-setup.md`.
+
