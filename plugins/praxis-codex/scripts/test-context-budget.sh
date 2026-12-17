@@ -221,9 +221,12 @@ expect "agy token usage recorded from the result event" "$row" '"input_tokens": 
 expect "agy cache reads recorded" "$row" '"cache_read_input_tokens": 2500000'
 expect "agy over-budget task flagged (cache counted as part of input)" "$(cat "$A/.project/telemetry/budget-alerts.jsonl" 2>/dev/null)" '"context_tokens":3000000'
 
-# ── maxTurns written from the routing table ──
-expect "deep agent has maxTurns 80" "$(sed -n '1,12p' "$ROOT/agents/architecture-challenger.md")" 'maxTurns: 80'
-expect "light agent has maxTurns 30" "$(sed -n '1,12p' "$ROOT/agents/tech-writer.md")" 'maxTurns: 30'
+# ── maxTurns: off by default, opt-in from the routing table ──
+expect_no "no subagent turn cap by default (deep)" "$(sed -n '1,12p' "$ROOT/agents/architecture-challenger.md")" 'maxTurns'
+expect_no "no subagent turn cap by default (light)" "$(sed -n '1,12p' "$ROOT/agents/tech-writer.md")" 'maxTurns'
+T2R="$T/routing.yaml"; sed 's/      deep: auto/      deep: 120/' "$ROOT/governance/model-routing.yaml" > "$T2R"
+expect "a number in turns_map still opts in" "$(python3 "$ROOT/scripts/apply-model-routing.py" --routing "$T2R" --check 2>&1)" 'architecture-challenger'
+
 [ -d "$ROOT/plugins/praxis-antigravity/agents" ] && { expect_no "agy agents drop maxTurns" "$(cat "$ROOT"/plugins/praxis-antigravity/agents/*.md)" 'maxTurns'; }
 
 # ── context-setup ──

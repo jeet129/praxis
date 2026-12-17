@@ -36,9 +36,11 @@ attempts.
   it keeps going (automatic compaction handles growth) and the person sees a
   one-line hint that it is a good moment to `/clear` (Codex `/new`) and restart
   the drive. `on_session_budget: ask` restores a stop-and-ask hand-off.
-- **Subagents** carry `maxTurns` per tier (`governance/model-routing.yaml`
-  `turns_map`). The delivery-lead briefs by path, asks for short reports, and
-  never resumes a long-running specialist.
+- **Subagents** have no turn cap by default: a capped subagent returns partial
+  work that must be resumed, which costs more than letting a long read finish.
+  `turns_map` in `governance/model-routing.yaml` can opt in. The delivery-lead
+  briefs by path, asks for short reports, and never resumes a long-running
+  specialist.
 - **Compaction instructions**: `praxis-memory context-setup --apply` adds a
   managed `# Compact instructions` block to CLAUDE.md and a `compact_prompt` to
   `.codex/config.toml`, so automatic compaction keeps the task id, verify

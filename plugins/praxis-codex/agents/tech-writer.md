@@ -5,7 +5,6 @@ tools: Read, Write, Edit, Glob, Grep, Bash
 capability_tier: light
 model: haiku
 effort: low
-maxTurns: 30
 capability: maintenance
 tier: cross-cutting
 ---

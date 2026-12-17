@@ -5,7 +5,6 @@ tools: Read, Write, Edit, Glob, Grep, Bash, Task
 capability_tier: standard
 model: sonnet
 effort: medium
-maxTurns: 60
 capability: orchestrator
 tier: 1
 ---

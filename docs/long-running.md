@@ -154,7 +154,7 @@ compact, clear, rewind and subagents are in `references/context-budget.md`.
 | `on_session_budget` | continue | in-session drive keeps going at a budget step and hints that it is a good moment to clear; `ask` stops instead |
 | `session_max_tasks` | 3 | a budget step every this many finished tasks |
 | `session_max_context_tokens` | 350,000 | ...or every this many tokens of transcript since the last compaction (estimate) |
-| `turns_map` (model-routing.yaml) | deep 80, standard 60, light 30 | subagent `maxTurns` |
+| `turns_map` (model-routing.yaml) | `auto` (no cap) | optional subagent `maxTurns` per tier |
 
 In-session drive hands every task to a fresh subagent, so the main session
 stays small and nothing waits on you. At a budget step you see one line (Claude

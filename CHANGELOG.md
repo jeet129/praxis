@@ -33,7 +33,7 @@ minor versions until it stabilizes.
 - **Light-tier memory read protocol** (`references/memory-read-protocol.md`), applied by the delivery-lead to light-tier briefs and by `tech-writer`.
 - **Weekly dry-run memory report** from the heartbeat (`.project/local/reports/`).
 - **Context budget** (`context_budget:` in `governance/autonomy.yaml`, `references/context-budget.md`): in-session drive on Claude Code, Codex and Antigravity runs every task in a fresh subagent and never stops for the budget: at every `session_max_tasks` finished tasks (default 3) or large transcript it keeps going and shows the person a one-line hint that it is a good moment to clear (`on_session_budget: ask` stops and asks instead); headless drive caps turns per tier (`max_turns_by_tier`) and flags any task whose context reads exceed `iteration_alert_tokens` (status view and `.project/telemetry/budget-alerts.jsonl`).
-- **Subagent turn caps:** `turns_map` in `governance/model-routing.yaml` writes `maxTurns` per tier into agent frontmatter (deep 80, standard 60, light 30); Antigravity packages drop the field.
+- **Optional subagent turn caps:** `turns_map` in `governance/model-routing.yaml` can write `maxTurns` per tier into agent frontmatter. Off by default (`auto`): a fixed cap cut off long but legitimate reads by deep reviewers such as architecture-challenger. Antigravity packages drop the field.
 - **`praxis-memory context-setup`:** managed `# Compact instructions` block in CLAUDE.md and `compact_prompt` in `.codex/config.toml`, so automatic compaction keeps task id, verify command, failing tests, decisions and next step.
 
 ### Changed

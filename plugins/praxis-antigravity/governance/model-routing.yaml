@@ -54,14 +54,16 @@ harnesses:
       deep: high
       standard: medium
       light: low
-    # Subagent turn cap per tier (written as `maxTurns:`). A subagent that hits it
-    # returns partial output that Claude can resume; resuming re-reads its whole
-    # history, so the caps are generous and exist to stop runaway loops.
+    # Optional subagent turn cap per tier (written as `maxTurns:`). Off by default
+    # (`auto` omits the field): a capped subagent returns partial work, and
+    # finishing it means resuming, which re-reads its whole history. Long reads
+    # by deep reviewers are legitimate. Runaways are caught by Claude Code's own
+    # limits and the context-budget alert. Set a number here to opt in.
     turns_field: maxTurns
     turns_map:
-      deep: 80
-      standard: 60
-      light: 30
+      deep: auto
+      standard: auto
+      light: auto
   codex:
     field: model_reasoning_effort   # written into codex-plugin-assets/codex-agents/*.toml
     map:
