@@ -35,6 +35,7 @@ import json
 import os
 import re
 import shutil
+import time
 import subprocess
 import sys
 import tempfile
@@ -923,8 +924,97 @@ def governance_ack(root: str, plugin_root: str) -> None:
                "acked_at": now_iso()}, open(os.path.join(base, "ack.json"), "w"), indent=2)
 
 
-def governance_summary(check: dict) -> str:
-    """One paragraph for the person."""
+def set_scalar(text: str, path: str, value: str) -> tuple:
+    """Replace the value of one dotted scalar key, keeping indent and comment."""
+    out, stack, done = [], [], False
+    for line in text.splitlines():
+        st = line.strip()
+        m = _KV_RE.match(line) if st and not st.startswith("#") and not st.startswith("- ") else None
+        if m:
+            indent, key = len(m.group("indent")), m.group("key")
+            val = m.group("rest").split("#", 1)[0].strip()
+            while stack and stack[-1][0] >= indent:
+                stack.pop()
+            here = ".".join([k for _, k in stack] + [key])
+            if val == "":
+                stack.append((indent, key))
+            elif here == path and not done:
+                cm = re.search(r"(\s+#.*)$", m.group("rest"))
+                line = f"{m.group('indent')}{key}: {value}{cm.group(1) if cm else ''}"
+                done = True
+        out.append(line)
+    return "\n".join(out) + "\n", done
+
+
+def governance_adopt(root: str, plugin_root: str, keys: list) -> list:
+    """Set the named project keys to the plugin's value. `changed` means every
+    default the plugin changed since the last review; `all` means every value
+    that differs. Returns (file, key, old, new) for each change."""
+    chk = governance_check(root, plugin_root, check_agents=False)
+    done = []
+    for f, v in chk["files"].items():
+        if "all" in keys:
+            want = list(v["differs"])
+        else:
+            want = [k for k in v["differs"] if k in keys or ("changed" in keys and k in v["default_moved"])]
+        if not want:
+            continue
+        jf = os.path.join(root, ".project", "governance", f)
+        text = open(jf, errors="replace").read()
+        for k in want:
+            text, ok = set_scalar(text, k, v["differs"][k]["plugin"])
+            if ok:
+                done.append((f, k, v["differs"][k]["yours"], v["differs"][k]["plugin"]))
+        if any(d[0] == f for d in done):
+            shutil.copy2(jf, jf + ".bak-" + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()))
+            open(jf, "w").write(text)
+    return done
+
+
+def governance_command(root: str, plugin_root: str) -> str:
+    shim = os.path.join(root, ".project", "local", "bin", "praxis-memory")
+    if os.path.isfile(shim):
+        return ".project/local/bin/praxis-memory governance"
+    return f"python3 '{os.path.join(plugin_root, 'scripts', 'praxis-memory.py')}' governance"
+
+
+def governance_steps(check: dict, root: str, plugin_root: str) -> list:
+    """Mitigation steps for the findings, in the order to run them."""
+    cmd = governance_command(root, plugin_root)
+    added = sum(len(v["added"]) for v in check["files"].values())
+    moved = sum(len(v["default_moved"]) for v in check["files"].values())
+    yours = sum(len(v["differs"]) - len(v["default_moved"]) for v in check["files"].values())
+    gone = sum(len(v["only_yours"]) for v in check["files"].values())
+    steps = []
+    if check["pending"] and check["files"]:
+        steps.append(f"See every difference, key by key: `{cmd}`")
+        if moved:
+            steps.append(f"{moved} default(s) the plugin changed: to take the new defaults run `{cmd} --adopt changed`; "
+                         "to keep your values, skip this step")
+        if yours:
+            steps.append(f"{yours} value(s) you set yourself: keep them if deliberate; to take the plugin's value for "
+                         f"one key run `{cmd} --adopt <dotted.key>`")
+        if added or gone:
+            what = []
+            if added:
+                what.append(f"adds the {added} new setting(s) with the plugin's defaults")
+            if gone:
+                what.append(f"removes the {gone} key(s) the plugin no longer reads (they have no effect today)")
+            steps.append(f"Run `{cmd} --apply`: it " + " and ".join(what)
+                         + ", keeps every value you set, and writes a timestamped .bak first")
+        else:
+            steps.append(f"Nothing to merge: run `{cmd} --ack` to record that you reviewed")
+        steps.append("Commit .project/governance/ so the team gets the same settings")
+    if check["stale_agents"]:
+        names = ", ".join(check["stale_agents"][:6])
+        steps.append(f"Stale agent copies in .claude/agents/ ({names}): if you keep a routing override, regenerate them with "
+                     f"`bash '{os.path.join(plugin_root, 'scripts', 'setup-claude-agents.sh')}' '{root}'`; if you don't, "
+                     "delete those files so the plugin's agents are used")
+    return steps
+
+
+def governance_summary(check: dict, root: str = "", plugin_root: str = "") -> str:
+    """The warning for the person: what differs, then how to fix it."""
     parts = []
     for f, v in check["files"].items():
         bits = []
@@ -939,20 +1029,25 @@ def governance_summary(check: dict) -> str:
             bits.append(f"{len(v['only_yours'])} key(s) the plugin no longer has")
         if bits:
             parts.append(f"{f}: " + ", ".join(bits))
-    head = ""
+    lines = []
     if check["pending"] and parts:
-        ver = check["version_now"]
         prev = check.get("version_acked")
-        head = (f"Praxis governance review needed (plugin {ver}" + (f", last reviewed on {prev}" if prev else "")
-                + "). Your project copies in .project/governance/ differ from the plugin's defaults: "
-                + "; ".join(parts) + ". Review with `.project/local/bin/praxis-memory governance`; then "
-                "`--apply` merges new settings (keeps your values) or `--ack` keeps your copies as they are.")
+        lines.append(f"Praxis governance review needed (plugin {check['version_now']}"
+                     + (f", last reviewed on {prev}" if prev else "") + "). Your copies in .project/governance/ "
+                     "override the plugin and differ from its defaults:")
+        lines += [f"  - {x}" for x in parts]
     if check["stale_agents"]:
-        head += ((" " if head else "") + f"{len(check['stale_agents'])} project-local Praxis agent(s) in "
-                 ".claude/agents/ were not generated by this plugin version and routing table, so subagents "
-                 "may run on old settings: re-run the plugin's scripts/setup-claude-agents.sh.")
-    return head
-
+        lines.append(f"{len(check['stale_agents'])} project-local Praxis agent(s) in .claude/agents/ were not generated by "
+                     "this plugin version and routing table; they override the plugin's agents, so subagents may run "
+                     "on old settings.")
+    if not lines:
+        return ""
+    steps = governance_steps(check, root, plugin_root)
+    lines.append("How to fix (from the project root):")
+    lines += [f"  {n}. {s}" for n, s in enumerate(steps, 1)]
+    if check["pending"] and check["files"]:
+        lines.append("The warning repeats every session until you run --apply or --ack.")
+    return "\n".join(lines)
 
 # ── CLI ─────────────────────────────────────────────────────────────────────
 def _cli(argv: list[str]) -> int:
@@ -977,7 +1072,7 @@ def _cli(argv: list[str]) -> int:
         chk = governance_check(root, pr)
         if chk["pending"] and not chk["files"]:
             governance_ack(root, pr)  # plugin changed, but the project copies match: nothing to review
-        msg = governance_summary(chk)
+        msg = governance_summary(chk, root, pr)
         if not msg:
             return 0
         if fmt == "claude":

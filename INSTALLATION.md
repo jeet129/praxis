@@ -548,13 +548,23 @@ For a **plugin** install (Claude Code `/plugin marketplace update praxis`, or Co
 
 You don't have to track this manually. At the first session after an install or update, Praxis compares your copies (`model-routing.yaml`, `autonomy.yaml`, `memory-layout.yaml`) with the plugin's defaults and, if they differ, **shows you a warning** (not only the agent) and repeats it every session until you review: new settings your copy lacks, defaults the plugin changed, values you set differently, and keys the plugin dropped. It also flags stale project-local agents in `.claude/agents/` from `setup-claude-agents.sh`.
 
+The warning ends with numbered fix steps for what it found. In general, from the project root:
+
+1. **See what differs.** `.project/local/bin/praxis-memory governance` lists every difference with the fix for that key.
+2. **Defaults the plugin changed** (you still have the old default): take the new ones with `--adopt changed`, or leave them to keep yours.
+3. **Values you set yourself** (pinned models, a custom harness command): keep them if deliberate; take the plugin's value for one key with `--adopt <dotted.key>` (or every key with `--adopt all`).
+4. **New settings and keys the plugin no longer reads:** `--apply` adds the new settings with the plugin's defaults, removes the dead keys, and keeps every value you set.
+5. **Nothing to change:** `--ack` records that you reviewed and keeps your copies.
+6. **Commit** `.project/governance/` so the team runs the same settings.
+7. **Stale agents in `.claude/agents/`:** if you keep a routing override, re-run `setup-claude-agents.sh <project>` from the plugin; if not, delete those files so the plugin's agents are used.
+
 ```bash
-.project/local/bin/praxis-memory governance          # what differs, key by key
-.project/local/bin/praxis-memory governance --apply  # merge new settings, keep your values, backup first
-.project/local/bin/praxis-memory governance --ack    # keep your copies as they are
+.project/local/bin/praxis-memory governance                          # report with per-key fixes
+.project/local/bin/praxis-memory governance --adopt changed --apply  # new defaults + new settings, keep your pins
+.project/local/bin/praxis-memory governance --ack                    # keep everything as it is
 ```
 
-Either `--apply` or `--ack` ends the warning until the plugin's governance changes again. The older script does the same merge:
+Every change writes a timestamped `.bak` next to the file. `--apply` or `--ack` ends the warning until the plugin's governance changes again. The older script does the same merge:
 
 ```bash
 # Claude: PKG=$(dirname "$(dirname "$(find ~/.claude/plugins -name praxis-drive.sh | head -1)")")

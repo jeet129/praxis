@@ -55,7 +55,7 @@ def main():
             chk = pp.governance_check(ws, os.path.dirname(here), check_agents=False)
             if chk["pending"] and not chk["files"]:
                 pp.governance_ack(ws, os.path.dirname(here))
-            gov_msg = pp.governance_summary(chk)
+            gov_msg = pp.governance_summary(chk, ws, os.path.dirname(here))
             if gov_msg:
                 parts.append("GOVERNANCE DRIFT (tell the user about this before starting any work): " + gov_msg)
         except Exception:

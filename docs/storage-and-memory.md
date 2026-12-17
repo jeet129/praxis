@@ -56,7 +56,7 @@ history, and leaves a record plus an old→new path map in
 
 ## Governance copies
 
-`.project/governance/` holds your copies of `model-routing.yaml`, `autonomy.yaml` and `memory-layout.yaml`; they win over the plugin's. After a plugin install or update, session start compares them with the new defaults and warns you until you run `praxis-memory governance --apply` (merge new settings, keep your values) or `--ack` (keep your copies). The last reviewed plugin defaults live in `.project/local/governance-baseline/` (gitignored), which is how Praxis tells a default the plugin changed from a value you set.
+`.project/governance/` holds your copies of `model-routing.yaml`, `autonomy.yaml` and `memory-layout.yaml`; they win over the plugin's. After a plugin install or update, session start compares them with the new defaults and warns you, with numbered fix steps, until you run `praxis-memory governance --apply` (add new settings, drop dead keys, keep your values) or `--ack` (keep your copies). `--adopt <key>|changed|all` takes the plugin's value for keys you want to follow the plugin. See INSTALLATION.md §6 for the steps. The last reviewed plugin defaults live in `.project/local/governance-baseline/` (gitignored), which is how Praxis tells a default the plugin changed from a value you set.
 
 ## Migrating an existing project
 
