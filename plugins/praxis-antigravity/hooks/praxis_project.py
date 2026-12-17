@@ -839,6 +839,20 @@ def _effective_routing(root: str, plugin_root: str) -> str:
     return proj if os.path.isfile(proj) else os.path.join(plugin_root, "governance", "model-routing.yaml")
 
 
+def _praxis_generated(path: str) -> bool:
+    """A copy of a Praxis agent (written by setup-claude-agents.sh) carries the
+    plugin's frontmatter, including capability_tier. A project's own agent that
+    only shares the name does not, and is never touched."""
+    try:
+        head = open(path, errors="replace").read(4000)
+    except OSError:
+        return False
+    if not head.startswith("---"):
+        return False
+    fm = head.split("---", 2)[1] if head.count("---") >= 2 else ""
+    return re.search(r"(?m)^capability_tier:", fm) is not None
+
+
 def stale_local_agents(root: str, plugin_root: str) -> list:
     """Project-local copies of Praxis agents (.claude/agents) that this plugin
     version and the current routing table did not generate."""
@@ -846,7 +860,8 @@ def stale_local_agents(root: str, plugin_root: str) -> list:
     pdir = os.path.join(plugin_root, "agents")
     if not os.path.isdir(adir) or not os.path.isdir(pdir):
         return []
-    names = sorted(f for f in os.listdir(adir) if f.endswith(".md") and os.path.isfile(os.path.join(pdir, f)))
+    names = sorted(f for f in os.listdir(adir) if f.endswith(".md") and os.path.isfile(os.path.join(pdir, f))
+                   and _praxis_generated(os.path.join(adir, f)))
     if not names:
         return []
     try:

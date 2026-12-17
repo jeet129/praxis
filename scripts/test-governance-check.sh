@@ -80,7 +80,9 @@ check "apply writes backup" 'ls "$P/.project/governance/" | grep -q "model-routi
 check "apply silences" '[[ -z "$(gc)" ]]'
 
 # 6. stale project-local agents (Claude Code only)
-mkdir -p "$P/.claude/agents"; echo x > "$P/.claude/agents/reviewer.md"; echo x > "$P/.claude/agents/backend.md"
+mkdir -p "$P/.claude/agents"; echo "# my own reviewer" > "$P/.claude/agents/reviewer.md"; echo x > "$P/.claude/agents/backend.md"
+check "project's own agent with a Praxis name is not flagged" '[[ "$(gc)" != *"project-local Praxis agent"* ]]'
+printf -- "---\nname: reviewer\ncapability_tier: standard\nmodel: sonnet\n---\nbody\n" > "$P/.claude/agents/reviewer.md"
 OUT="$(gc)"
 check "stale agent warned" '[[ "$OUT" == *"1 project-local Praxis agent"* ]]'
 check "stale agent fix step" '[[ "$OUT" == *"setup-claude-agents.sh"* && "$OUT" == *"delete those files"* ]]'
