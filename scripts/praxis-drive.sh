@@ -88,6 +88,12 @@ case "$HARNESS" in
   *) echo "praxis-drive.sh: unsupported --harness '$HARNESS' (want claude-code|codex|antigravity)" >&2; exit 1 ;;
 esac
 export PRAXIS_HARNESS="$HARNESS"
+# Governance drift warning for unattended runs (nobody sees a session banner).
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/../hooks/praxis_project.py" ]] && command -v python3 >/dev/null 2>&1; then
+  _GOV_MSG="$(python3 "$(dirname "${BASH_SOURCE[0]}")/../hooks/praxis_project.py" governance-check "$PROJECT_DIR" \
+              --plugin-root "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" --format text 2>/dev/null || true)"
+  [[ -n "$_GOV_MSG" ]] && echo "praxis-drive.sh: WARNING: $_GOV_MSG" >&2
+fi
 # Tells hooks this session belongs to the unattended runner, which owns the
 # loop itself (the in-session goal continuation must not also continue it).
 export PRAXIS_DRIVE_RUNNER=1

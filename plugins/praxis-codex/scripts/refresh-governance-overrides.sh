@@ -69,6 +69,12 @@ for gf in model-routing.yaml autonomy.yaml; do
   fi
 done
 
+if (( APPLY == 1 )); then
+  # Applying is the review: record it so session start stops warning.
+  python3 -c "import sys; sys.path.insert(0, sys.argv[1]); import praxis_project as pp; pp.governance_ack(sys.argv[2], sys.argv[3])" \
+    "$PLUGIN_ROOT/hooks" "$PROJECT_DIR" "$PLUGIN_ROOT" 2>/dev/null || true
+fi
+
 if (( any_drift == 1 && APPLY == 0 )); then
   echo
   echo "Run with --apply to merge the new keys in (your tuned values are kept; a .bak is written)."

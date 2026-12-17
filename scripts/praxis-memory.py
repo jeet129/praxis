@@ -11,6 +11,9 @@
                                                 review rounds, trim the inbox, merge lane notes,
                                                 prune old evidence runs
   praxis-memory consolidate --print-prompt      the model-side consolidation prompt (re-check facts)
+  praxis-memory governance [--apply|--ack]      compare .project/governance/ with the plugin defaults;
+                                                --apply merges new settings (keeps your values),
+                                                --ack keeps your copies; either ends the warning
   praxis-memory context-setup [--apply]         add compaction instructions: a managed block in
                                                 CLAUDE.md, compact_prompt in .codex/config.toml
   praxis-memory review-context --base BRANCH    REVIEW.md + the diff-triggered checks that match this
@@ -846,6 +849,61 @@ def cmd_context_setup(root, args):
     return 0
 
 
+# ── governance review (project copies vs plugin defaults) ───────────────────
+def plugin_root_dir():
+    return os.path.dirname(HERE)
+
+
+def cmd_governance(root, args):
+    pr = plugin_root_dir()
+    chk = pp.governance_check(root, pr)
+    if args.json:
+        print(json.dumps(chk, indent=2))
+    else:
+        print(f"Praxis governance: plugin {chk['version_now']}"
+              + (f", last reviewed on {chk['version_acked']}" if chk.get("version_acked") else ", never reviewed")
+              + (" — REVIEW PENDING" if chk["pending"] and chk["files"] else ""))
+        if not chk["files"]:
+            print("  .project/governance/ matches the plugin defaults")
+        for f, v in chk["files"].items():
+            print(f"  {f}")
+            for k, val in v["added"].items():
+                print(f"    + new in plugin, missing from yours: {k} = {val}")
+            for k, d in v["differs"].items():
+                tag = "plugin changed this default" if k in v["default_moved"] else "you set this differently"
+                print(f"    ~ {tag}: {k}: yours={d['yours']}  plugin={d['plugin']}")
+            for k, val in v["only_yours"].items():
+                print(f"    - only in yours (plugin no longer has it): {k} = {val}")
+        if chk["stale_agents"]:
+            print(f"  .claude/agents/: {len(chk['stale_agents'])} Praxis agent copies are stale "
+                  f"({', '.join(chk['stale_agents'][:6])}); re-run: bash {pr}/scripts/setup-claude-agents.sh {root}")
+    if args.apply:
+        engine = os.path.join(pr, "scripts", "governance-overrides.py")
+        for f, v in chk["files"].items():
+            if not v["added"] or not os.path.isfile(engine):
+                continue
+            proj = os.path.join(root, ".project", "governance", f)
+            backup = proj + ".bak-" + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+            shutil.copy2(proj, backup)
+            r = subprocess.run([sys.executable, engine, "merge", os.path.join(pr, "governance", f), proj],
+                               capture_output=True, text=True)
+            if r.returncode == 0 and r.stdout.strip():
+                with open(proj, "w") as fh:
+                    fh.write(r.stdout)
+                print(f"  merged {len(v['added'])} new setting(s) into {f}; your values kept (backup: "
+                      f"{os.path.basename(backup)})")
+            else:
+                print(f"  could not merge {f}; unchanged (backup: {os.path.basename(backup)})", file=sys.stderr)
+        pp.governance_ack(root, pr)
+        print("  review recorded")
+    elif args.ack:
+        pp.governance_ack(root, pr)
+        print("  review recorded; your copies are kept as they are")
+    elif chk["pending"] and chk["files"]:
+        print("  next: --apply to merge new settings (keeps your values), or --ack to keep your copies")
+    return 0
+
+
 # ── review context (rules read from the base branch) ────────────────────────
 def parse_checks(text):
     """Minimal parser for procedural/checks.yaml (see references/review-checks.md)."""
@@ -932,7 +990,7 @@ def cmd_review_context(root, args):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", choices=["where", "map", "index", "check", "migrate-local", "consolidate",
-                                        "review-context", "context-setup"])
+                                        "review-context", "context-setup", "governance"])
     ap.add_argument("kind", nargs="?")
     ap.add_argument("--project-dir")
     ap.add_argument("--apply", action="store_true")
@@ -941,6 +999,7 @@ def main():
     ap.add_argument("--print-prompt", action="store_true")
     ap.add_argument("--base")
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--ack", action="store_true")
     a = ap.parse_args()
     root = pp.find_root(a.project_dir)
     if not root:
@@ -957,7 +1016,7 @@ def main():
         return 0
     return {"index": cmd_index, "check": cmd_check, "migrate-local": cmd_migrate,
             "consolidate": cmd_consolidate, "review-context": cmd_review_context,
-            "context-setup": cmd_context_setup}[a.command](root, a)
+            "context-setup": cmd_context_setup, "governance": cmd_governance}[a.command](root, a)
 
 
 if __name__ == "__main__":

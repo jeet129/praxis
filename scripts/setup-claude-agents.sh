@@ -33,6 +33,11 @@ python3 "$PLUGIN_ROOT/scripts/apply-model-routing.py" \
   --project-dir "$PROJECT_DIR" \
   --claude-out "$PROJECT_DIR/.claude/agents"
 
+# Record which plugin version and routing table generated these copies, so
+# session start can warn when they go stale after a plugin update.
+python3 -c "import sys; sys.path.insert(0, sys.argv[1]); import praxis_project as pp; pp.write_agents_marker(sys.argv[2], sys.argv[3])" \
+  "$PLUGIN_ROOT/hooks" "$PROJECT_DIR" "$PLUGIN_ROOT" || true
+
 echo
 echo "Project-local Claude agents written to $PROJECT_DIR/.claude/agents/ (they shadow the plugin agents)."
 echo "Start a new Claude Code session so they load. Re-run this after editing .project/governance/model-routing.yaml."

@@ -30,6 +30,7 @@ def main():
     wps = payload.get("workspacePaths")
     ws = wps[0] if isinstance(wps, list) and wps else ""
     proj = os.path.join(ws, ".project") if ws else ""
+    gov_msg = ""
     parts = ["Praxis is installed. Front-door skill: using-praxis (read it first when "
              "unsure which workflow, agent or skill applies). Commands: /start /intake "
              "/discover /architect /slice /drive /review /release /audit /steward."]
@@ -51,12 +52,23 @@ def main():
             mm = pp.memory_map(ws)
             if mm:
                 parts.append(mm)
+            chk = pp.governance_check(ws, os.path.dirname(here), check_agents=False)
+            if chk["pending"] and not chk["files"]:
+                pp.governance_ack(ws, os.path.dirname(here))
+            gov_msg = pp.governance_summary(chk)
+            if gov_msg:
+                parts.append("GOVERNANCE DRIFT (tell the user about this before starting any work): " + gov_msg)
         except Exception:
-            pass
+            gov_msg = ""
     else:
         parts.append("No .project/ directory yet. Run /start (new project) or /audit (existing codebase).")
     text = "\n\n".join(parts)[:LIMIT]
-    print(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": text}}]}))
+    steps = [{"systemMessage": {"systemMessage": text}}]
+    # errorMessage is shown to the person and never sent to the model. Not in
+    # unattended runs: in -p mode it marks the run as failed.
+    if gov_msg and os.environ.get("PRAXIS_DRIVE_RUNNER") != "1":
+        steps.append({"errorMessage": {"userMessage": "⚠️ " + gov_msg}})
+    print(json.dumps({"injectSteps": steps}))
 
 
 if __name__ == "__main__":

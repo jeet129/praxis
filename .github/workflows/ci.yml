@@ -194,6 +194,7 @@ jobs:
           bash scripts/test-praxis-heartbeat.sh
           bash scripts/test-praxis-memory.sh
           bash scripts/test-context-budget.sh
+          bash scripts/test-governance-check.sh
           python3 -m unittest discover -s codex-plugin-assets/tests -p 'test_*.py'
 
       - name: Eval suite is well formed

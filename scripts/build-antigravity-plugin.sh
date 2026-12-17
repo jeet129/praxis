@@ -195,7 +195,8 @@ for name in ("praxis_guard.py", "praxis_project.py", "praxis_commit_trailer.py")
         record(out / "hooks" / name)
 # Cross-tool helper scripts the agy skills call (goal arming, status view,
 # the verify runner and the memory tool behind the .project/local/bin shims).
-for name in ("praxis-goal.py", "praxis-status.py", "praxis-verify.py", "praxis-memory.py"):
+for name in ("praxis-goal.py", "praxis-status.py", "praxis-verify.py", "praxis-memory.py",
+             "governance-overrides.py"):
     helper = root / "scripts" / name
     if helper.exists():
         (out / "scripts").mkdir(parents=True, exist_ok=True)

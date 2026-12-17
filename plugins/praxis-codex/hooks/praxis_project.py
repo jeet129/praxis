@@ -23,6 +23,8 @@ CLI (used by the shell and Antigravity session-start hooks):
   praxis_project.py map <root>                         print the memory map (<= 40 lines)
   praxis_project.py where <root> <kind>                print the configured path for a kind
   praxis_project.py fingerprint <root>                 print the working-tree fingerprint
+  praxis_project.py governance-check <root> --plugin-root P [--format claude|text]
+                                                       warn when project governance copies differ
 """
 from __future__ import annotations
 
@@ -782,6 +784,176 @@ def session_handoff(root: str, since: float | None, transcript: str | None,
             "ruled out and the next step.")
 
 
+# ── governance drift: project copies vs the plugin's defaults ───────────────
+GOV_FILES = ("model-routing.yaml", "autonomy.yaml", "memory-layout.yaml")
+_KV_RE = re.compile(r"^(?P<indent>\s*)(?P<key>[A-Za-z0-9_.-]+):(?P<rest>.*)$")
+
+
+def gov_paths(text: str) -> dict:
+    """{dotted.path: value} for scalar keys (same subset as governance-overrides.py)."""
+    paths, stack = {}, []
+    for line in text.splitlines():
+        st = line.strip()
+        if not st or st.startswith("#") or st.startswith("- "):
+            continue
+        m = _KV_RE.match(line)
+        if not m:
+            continue
+        indent, key = len(m.group("indent")), m.group("key")
+        val = m.group("rest").split("#", 1)[0].strip()
+        while stack and stack[-1][0] >= indent:
+            stack.pop()
+        path = ".".join([k for _, k in stack] + [key])
+        if val == "":
+            stack.append((indent, key))
+        else:
+            paths[path] = val
+    return paths
+
+
+def plugin_version(plugin_root: str) -> str:
+    for rel_path in ("plugin.json", ".claude-plugin/plugin.json", ".codex-plugin/plugin.json"):
+        try:
+            return str(json.load(open(os.path.join(plugin_root, rel_path))).get("version") or "?")
+        except Exception:
+            continue
+    return "?"
+
+
+def _gov_dir_hash(plugin_root: str) -> str:
+    h = hashlib.sha256()
+    for f in GOV_FILES:
+        p = os.path.join(plugin_root, "governance", f)
+        if os.path.isfile(p):
+            h.update(f.encode() + open(p, "rb").read())
+    return h.hexdigest()[:16]
+
+
+def _baseline_dir(root: str) -> str:
+    return os.path.join(root, ".project", "local", "governance-baseline")
+
+
+def _effective_routing(root: str, plugin_root: str) -> str:
+    proj = os.path.join(root, ".project", "governance", "model-routing.yaml")
+    return proj if os.path.isfile(proj) else os.path.join(plugin_root, "governance", "model-routing.yaml")
+
+
+def stale_local_agents(root: str, plugin_root: str) -> list:
+    """Project-local copies of Praxis agents (.claude/agents) that this plugin
+    version and the current routing table did not generate."""
+    adir = os.path.join(root, ".claude", "agents")
+    pdir = os.path.join(plugin_root, "agents")
+    if not os.path.isdir(adir) or not os.path.isdir(pdir):
+        return []
+    names = sorted(f for f in os.listdir(adir) if f.endswith(".md") and os.path.isfile(os.path.join(pdir, f)))
+    if not names:
+        return []
+    try:
+        marker = json.load(open(os.path.join(adir, ".praxis-generated.json")))
+    except Exception:
+        marker = {}
+    routing = _effective_routing(root, plugin_root)
+    want = {"version": plugin_version(plugin_root),
+            "routing_sha256": sha256_file(routing) if os.path.isfile(routing) else ""}
+    if marker.get("version") == want["version"] and marker.get("routing_sha256") == want["routing_sha256"]:
+        return []
+    return names
+
+
+def write_agents_marker(root: str, plugin_root: str) -> None:
+    adir = os.path.join(root, ".claude", "agents")
+    routing = _effective_routing(root, plugin_root)
+    os.makedirs(adir, exist_ok=True)
+    json.dump({"version": plugin_version(plugin_root),
+               "routing_sha256": sha256_file(routing) if os.path.isfile(routing) else "",
+               "generated_at": now_iso()}, open(os.path.join(adir, ".praxis-generated.json"), "w"), indent=2)
+
+
+def governance_check(root: str, plugin_root: str, check_agents: bool = True) -> dict:
+    """Compare the project's governance copies with the plugin's defaults.
+
+    A review is pending until acknowledged (`praxis-memory governance --ack`
+    or `--apply`) whenever the plugin's governance files changed since the last
+    acknowledgement, including the first check in a project. While pending,
+    every session start warns. Project-local agent copies that this plugin
+    version or the current routing table did not generate are always reported.
+    """
+    base = _baseline_dir(root)
+    seen = {}
+    try:
+        seen = json.load(open(os.path.join(base, "ack.json")))
+    except Exception:
+        pass
+    version_now, gov_hash = plugin_version(plugin_root), _gov_dir_hash(plugin_root)
+    pending = seen.get("gov_hash") != gov_hash
+    files = {}
+    for f in GOV_FILES:
+        pf = os.path.join(plugin_root, "governance", f)
+        jf = os.path.join(root, ".project", "governance", f)
+        if not (os.path.isfile(pf) and os.path.isfile(jf)):
+            continue
+        P = gov_paths(open(pf, errors="replace").read())
+        J = gov_paths(open(jf, errors="replace").read())
+        bf = os.path.join(base, f)
+        B = gov_paths(open(bf, errors="replace").read()) if os.path.isfile(bf) else None
+        added = sorted(k for k in P if k not in J)
+        differs = sorted(k for k in P if k in J and J[k] != P[k])
+        moved = sorted(k for k in differs if B is not None and k in B and B[k] != P[k])
+        removed = sorted(k for k in J if k not in P)
+        if added or differs or removed:
+            files[f] = {"added": {k: P[k] for k in added},
+                        "differs": {k: {"yours": J[k], "plugin": P[k]} for k in differs},
+                        "default_moved": moved,
+                        "only_yours": {k: J[k] for k in removed}}
+    # .claude/agents copies matter to Claude Code only.
+    agents = stale_local_agents(root, plugin_root) if check_agents else []
+    warn = bool(agents) or (pending and any(v["added"] or v["differs"] or v["only_yours"] for v in files.values()))
+    return {"version_now": version_now, "version_acked": seen.get("version"), "pending": pending,
+            "files": files, "stale_agents": agents, "warn": warn}
+
+
+def governance_ack(root: str, plugin_root: str) -> None:
+    base = _baseline_dir(root)
+    os.makedirs(base, exist_ok=True)
+    for f in GOV_FILES:
+        pf = os.path.join(plugin_root, "governance", f)
+        if os.path.isfile(pf):
+            shutil.copy2(pf, os.path.join(base, f))
+    json.dump({"version": plugin_version(plugin_root), "gov_hash": _gov_dir_hash(plugin_root),
+               "acked_at": now_iso()}, open(os.path.join(base, "ack.json"), "w"), indent=2)
+
+
+def governance_summary(check: dict) -> str:
+    """One paragraph for the person."""
+    parts = []
+    for f, v in check["files"].items():
+        bits = []
+        if v["added"]:
+            bits.append(f"{len(v['added'])} new setting(s) your copy lacks")
+        if v["default_moved"]:
+            bits.append(f"{len(v['default_moved'])} default(s) the plugin changed")
+        other = len(v["differs"]) - len(v["default_moved"])
+        if other > 0:
+            bits.append(f"{other} value(s) you set differently")
+        if v["only_yours"]:
+            bits.append(f"{len(v['only_yours'])} key(s) the plugin no longer has")
+        if bits:
+            parts.append(f"{f}: " + ", ".join(bits))
+    head = ""
+    if check["pending"] and parts:
+        ver = check["version_now"]
+        prev = check.get("version_acked")
+        head = (f"Praxis governance review needed (plugin {ver}" + (f", last reviewed on {prev}" if prev else "")
+                + "). Your project copies in .project/governance/ differ from the plugin's defaults: "
+                + "; ".join(parts) + ". Review with `.project/local/bin/praxis-memory governance`; then "
+                "`--apply` merges new settings (keeps your values) or `--ack` keeps your copies as they are.")
+    if check["stale_agents"]:
+        head += ((" " if head else "") + f"{len(check['stale_agents'])} project-local Praxis agent(s) in "
+                 ".claude/agents/ were not generated by this plugin version and routing table, so subagents "
+                 "may run on old settings: re-run the plugin's scripts/setup-claude-agents.sh.")
+    return head
+
+
 # ── CLI ─────────────────────────────────────────────────────────────────────
 def _cli(argv: list[str]) -> int:
     if len(argv) < 2:
@@ -797,6 +969,23 @@ def _cli(argv: list[str]) -> int:
         print(where(root, argv[2]))
     elif cmd == "fingerprint":
         print(fingerprint(root) or "")
+    elif cmd == "governance-check":
+        pr = argv[argv.index("--plugin-root") + 1] if "--plugin-root" in argv else ""
+        fmt = argv[argv.index("--format") + 1] if "--format" in argv else "text"
+        if not pr or not os.path.isdir(os.path.join(root, ".project")):
+            return 0
+        chk = governance_check(root, pr)
+        if chk["pending"] and not chk["files"]:
+            governance_ack(root, pr)  # plugin changed, but the project copies match: nothing to review
+        msg = governance_summary(chk)
+        if not msg:
+            return 0
+        if fmt == "claude":
+            # systemMessage is shown to the person (Claude Code, Codex). The
+            # session banner carries the same text for the model.
+            print(json.dumps({"systemMessage": "⚠️ " + msg}))
+        else:
+            print(msg)
     else:
         print(__doc__)
         return 2

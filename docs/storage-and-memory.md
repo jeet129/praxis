@@ -54,6 +54,10 @@ moves notes with `git mv`, never deletes a memory note, never rewrites git
 history, and leaves a record plus an old→new path map in
 `.project/operational/memory-maintenance/`.
 
+## Governance copies
+
+`.project/governance/` holds your copies of `model-routing.yaml`, `autonomy.yaml` and `memory-layout.yaml`; they win over the plugin's. After a plugin install or update, session start compares them with the new defaults and warns you until you run `praxis-memory governance --apply` (merge new settings, keep your values) or `--ack` (keep your copies). The last reviewed plugin defaults live in `.project/local/governance-baseline/` (gitignored), which is how Praxis tells a default the plugin changed from a value you set.
+
 ## Migrating an existing project
 
 1. Start a session (or run `python3 <plugin>/hooks/praxis_project.py ensure . --plugin-root <plugin>`)

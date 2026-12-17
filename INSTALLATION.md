@@ -546,7 +546,15 @@ cd ~/dev/tooling/praxis
 
 For a **plugin** install (Claude Code `/plugin marketplace update praxis`, or Codex `/plugins` → update), the plugin files update but two project-local files do **not**: `.project/governance/model-routing.yaml` and `.project/governance/autonomy.yaml`. These are per-engagement overrides — seeded once, then they win over the plugin's copies so your tuning survives updates, which also means new defaults (e.g. the codex per-iteration effort-routing keys) don't reach an existing project on their own.
 
-You don't have to track this manually: the **SessionStart hook detects the drift** (a plugin default has keys your copy lacks) and prints a warning with the exact command. To apply it — adds the new keys, keeps your tuned values, writes a `.bak` first:
+You don't have to track this manually. At the first session after an install or update, Praxis compares your copies (`model-routing.yaml`, `autonomy.yaml`, `memory-layout.yaml`) with the plugin's defaults and, if they differ, **shows you a warning** (not only the agent) and repeats it every session until you review: new settings your copy lacks, defaults the plugin changed, values you set differently, and keys the plugin dropped. It also flags stale project-local agents in `.claude/agents/` from `setup-claude-agents.sh`.
+
+```bash
+.project/local/bin/praxis-memory governance          # what differs, key by key
+.project/local/bin/praxis-memory governance --apply  # merge new settings, keep your values, backup first
+.project/local/bin/praxis-memory governance --ack    # keep your copies as they are
+```
+
+Either `--apply` or `--ack` ends the warning until the plugin's governance changes again. The older script does the same merge:
 
 ```bash
 # Claude: PKG=$(dirname "$(dirname "$(find ~/.claude/plugins -name praxis-drive.sh | head -1)")")

@@ -26,7 +26,6 @@ mkdir -p "$PROJ/.project/telemetry/summaries" 2>/dev/null || true
 # stop_after, run budgets); the project copies win over the plugin copies,
 # survive plugin updates, and belong in the project's git history.
 PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
-GOV_DRIFT=""   # collected below; surfaced in the banner
 if [[ -d "$PROJ/.project" ]]; then
   mkdir -p "$PROJ/.project/governance" 2>/dev/null || true
   for gf in model-routing.yaml autonomy.yaml; do
@@ -34,13 +33,6 @@ if [[ -d "$PROJ/.project" ]]; then
     proj_gf="$PROJ/.project/governance/$gf"
     if [[ ! -f "$proj_gf" && -f "$plugin_gf" ]]; then
       cp "$plugin_gf" "$proj_gf" 2>/dev/null || true   # seed once
-    elif [[ -f "$proj_gf" && -f "$plugin_gf" ]] && command -v python3 >/dev/null 2>&1 \
-         && [[ -f "$PLUGIN_ROOT/scripts/governance-overrides.py" ]]; then
-      # Already seeded: the project copy wins and survives updates, so a plugin
-      # update can leave it missing new keys. Detect (don't modify) and flag.
-      if ! python3 "$PLUGIN_ROOT/scripts/governance-overrides.py" diff "$plugin_gf" "$proj_gf" >/dev/null 2>&1; then
-        GOV_DRIFT="${GOV_DRIFT}${gf} "
-      fi
     fi
   done
 fi
@@ -145,15 +137,19 @@ if [[ -d "$PROJECT_DIR/operational/factory-metrics" ]]; then
   fi
 fi
 
-# Governance-override drift (a plugin update added keys your project copy lacks)
-if [[ -n "$GOV_DRIFT" ]]; then
-  {
-    echo ""
-    echo "⚠️  Governance overrides behind the plugin: ${GOV_DRIFT}(new keys in the"
-    echo "    plugin default aren't in your .project/governance/ copy — e.g. codex"
-    echo "    effort-routing). Your tuning is safe. To merge the new keys in:"
-    echo "      bash \"$PLUGIN_ROOT/scripts/refresh-governance-overrides.sh\" --apply \"$PROJ\""
-  }
+# Governance drift: the project's governance copies differ from the plugin's
+# defaults and the person has not reviewed it since the plugin changed, or the
+# project-local agent copies are stale. A separate SessionStart handler shows
+# the same text to the person; here it tells the model to raise it first.
+if [[ -d "$PROJECT_DIR" && -f "$PP" ]] && command -v python3 >/dev/null 2>&1; then
+  GOV_MSG="$(python3 "$PP" governance-check "$PROJECT_ROOT" --plugin-root "$PLUGIN_ROOT" --format text 2>/dev/null || true)"
+  if [[ -n "$GOV_MSG" ]]; then
+    {
+      echo ""
+      echo "⚠️  GOVERNANCE DRIFT — tell the user about this before starting any work:"
+      echo "$GOV_MSG" | fold -s -w 100 | sed 's/^/    /'
+    }
+  fi
 fi
 
 # Slash command reminder
